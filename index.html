@@ -16,7 +16,7 @@
       user-select: none;
     }
     html {
-      font-size: 32px; /* 依需求整體放大兩倍（原16px），清單類元素另外鎖定原始大小 */
+      font-size: 16px; /* 放大兩倍在窄螢幕手機上會造成按鈕文字換行、頁首擠壓，改回原本驗證正常的標準字級 */
     }
     body, html {
       width: 100%;
@@ -771,8 +771,8 @@
       let customIcon = L.divIcon({
         className: 'custom-city-divicon',
         html: htmlContent,
-        iconSize: [120, 110],
-        iconAnchor: [60, 55]
+        iconSize: [60, 55],
+        iconAnchor: [30, 27]
       });
 
       let marker = L.marker(city.coords, { icon: customIcon }).addTo(map);
@@ -806,8 +806,8 @@
       let customIcon = L.divIcon({
         className: 'custom-pass-divicon',
         html: htmlContent,
-        iconSize: [100, 90],
-        iconAnchor: [50, 45]
+        iconSize: [50, 45],
+        iconAnchor: [25, 22]
       });
 
       let marker = L.marker(pass.coords, { icon: customIcon }).addTo(map);
@@ -1108,7 +1108,7 @@
     let marchIcon = L.divIcon({
       className: 'march-unit-icon',
       html: `<div class="march-unit-badge">🚩<span class="march-unit-count">${troopCount}</span></div>`,
-      iconSize: [80, 80], iconAnchor: [40, 40]
+      iconSize: [40, 40], iconAnchor: [20, 20]
     });
     let marchMarker = L.marker(fromCoords, { icon: marchIcon }).addTo(map);
 

@@ -1,0 +1,1549 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>三國列傳：亂世群英 (真實光榮武將資料版)</title>
+  
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+    html {
+      font-size: 16px; /* 放大兩倍在窄螢幕手機上會造成按鈕文字換行、頁首擠壓，改回原本驗證正常的標準字級 */
+    }
+    body, html {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Microsoft JhengHei", Roboto, sans-serif;
+      background-color: #121212;
+      color: #e0e0e0;
+    }
+    
+    #app-container {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;                         /* 通用後備值 */
+      height: calc(var(--app-height, 100vh)); /* JS動態量測實際可視高度，修正行動瀏覽器網址列造成的裁切 */
+      height: 100dvh;                         /* 支援動態視窗單位的新版瀏覽器優先採用 */
+      width: 100vw;
+      position: relative;
+    }
+
+    /* 頂部狀態列 */
+    header {
+      background: linear-gradient(180deg, #2c1d11 0%, #1a100a 100%);
+      border-bottom: 2px solid #8b5a2b;
+      padding: calc(10px + env(safe-area-inset-top, 0px)) 15px 10px 15px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 1000;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.5);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .status-group {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+    .status-item {
+      font-size: 0.85rem;
+      font-weight: bold;
+      color: #f3e5ab;
+    }
+    .phase-badge {
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-size: 0.8rem;
+      font-weight: bold;
+    }
+    .phase-odd { background-color: #2e7d32; color: #fff; }
+    .phase-even { background-color: #c62828; color: #fff; }
+
+    /* 地圖區域 */
+    #map {
+      flex: 1;
+      min-height: 0; /* 避免flex子元素預設最小高度將頁尾擠出可視範圍 */
+      width: 100%;
+      background: #000;
+      z-index: 1;
+    }
+    /* World_Physical_Map 為純地貌暈渲圖（無地名/道路），套用濾鏡加深色調並提升飽和度，避免過於淺淡 */
+    .leaflet-tile-pane {
+      filter: brightness(0.8) contrast(1.2) saturate(1.35) sepia(0.08);
+    }
+
+    /* 🏯 城池 Marker 樣式與黑底黃字姓氏標示 */
+    .city-marker-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+    }
+    
+    /* 黑底黃字姓氏 Badge */
+    .leader-badge {
+      background: #000000;
+      color: #ffd700;
+      border: 1px solid #ffd700;
+      font-size: 0.8rem;
+      font-weight: 900;
+      padding: 0px 4px;
+      border-radius: 3px;
+      line-height: 1.2;
+      box-shadow: 0 0 6px rgba(0,0,0,0.9);
+      margin-bottom: -4px;
+      z-index: 2;
+    }
+
+    .city-icon {
+      font-size: 1.8rem;
+      line-height: 1;
+      filter: drop-shadow(0px 2px 4px rgba(0,0,0,0.8));
+      transition: transform 0.2s;
+    }
+
+    .city-label {
+      font-size: 0.8rem;
+      font-weight: bold;
+      padding: 1px 5px;
+      border-radius: 4px;
+      margin-top: 1px;
+      white-space: nowrap;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.6);
+    }
+
+    /* 玩家領地、敵方與中立樣式 */
+    .player-city .city-icon { transform: scale(1.2); }
+    .player-city .city-label {
+      background: linear-gradient(180deg, #d4af37 0%, #8a6d1c 100%);
+      color: #000;
+      border: 1px solid #fff;
+      font-weight: 900;
+      box-shadow: 0 0 10px #ffd700;
+    }
+
+    .enemy-city .city-label {
+      background: rgba(180, 40, 40, 0.85);
+      color: #fff;
+      border: 1px solid #ff7777;
+    }
+    .neutral-city .city-label {
+      background: rgba(50, 50, 50, 0.85);
+      color: #ccc;
+      border: 1px solid #888;
+    }
+    .pass-marker .city-label {
+      background: rgba(40, 90, 140, 0.85);
+      color: #70c6ff;
+      border: 1px solid #4090ce;
+    }
+
+    /* 🚩 行軍單位：地圖上代表出征軍團的可移動圖示 */
+    .march-unit-badge {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      font-size: 1.6rem;
+      filter: drop-shadow(0 0 4px #000) drop-shadow(0 0 6px #ffd700);
+      animation: march-pulse 0.6s infinite alternate;
+    }
+    .march-unit-count {
+      font-size: 0.8rem;
+      font-weight: 900;
+      background: #000;
+      color: #ffd700;
+      border: 1px solid #ffd700;
+      border-radius: 3px;
+      padding: 0 3px;
+      margin-top: -4px;
+    }
+    @keyframes march-pulse {
+      from { transform: scale(1); }
+      to { transform: scale(1.15); }
+    }
+
+    /* ⚔️ 遭遇戰過場字卡 */
+    .encounter-flash {
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 2.2rem;
+      font-weight: 900;
+      color: #ff5252;
+      text-shadow: 0 0 12px #000, 0 0 20px #ff0000;
+      background: rgba(0,0,0,0.35);
+      z-index: 1800;
+      animation: encounter-zoom 1s ease-out forwards;
+      pointer-events: none;
+    }
+    @keyframes encounter-zoom {
+      0% { opacity: 0; transform: scale(2.2); }
+      30% { opacity: 1; transform: scale(1); }
+      75% { opacity: 1; transform: scale(1); }
+      100% { opacity: 0; transform: scale(0.9); }
+    }
+
+    /* ⚔️ 戰鬥面板進場動畫：兩軍由上下滑入於中線交會，呈現士兵衝突的上視圖切換效果 */
+    .overlay-clash-in { animation: overlay-pop-in 0.4s ease-out; }
+    @keyframes overlay-pop-in {
+      0% { opacity: 0; transform: translateX(-50%) scale(0.85); }
+      100% { opacity: 1; transform: translateX(-50%) scale(1); }
+    }
+
+    /* ⚔️ 地圖上方對戰 Overlay */
+    #map-battle-overlay {
+      display: none;
+      position: absolute;
+      top: 60px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 90%;
+      max-width: 450px;
+      background: rgba(20, 15, 10, 0.94);
+      border: 2px solid #d4af37;
+      border-radius: 10px;
+      padding: 12px;
+      z-index: 1500;
+      box-shadow: 0 0 25px rgba(0,0,0,0.9);
+      backdrop-filter: blur(4px);
+    }
+
+    .battle-header-hud {
+      display: flex;
+      justify-content: space-between;
+      font-weight: bold;
+      font-size: 0.85rem;
+      margin-bottom: 6px;
+    }
+    .team-blue { color: #64b5f6; text-shadow: 0 0 4px #004; }
+    .team-red { color: #ff5252; text-shadow: 0 0 4px #400; }
+
+    /* ⚔️ 上視圖戰場：仿參考圖１曠野地形，雙方士兵以陣型散佈對峙 */
+    .battlefield-scene {
+      position: relative;
+      height: 190px;
+      border-radius: 6px;
+      border: 2px solid #5a8045;
+      margin-bottom: 8px;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse 60px 40px at 15% 20%, rgba(60,110,40,0.55) 0%, transparent 70%),
+        radial-gradient(ellipse 70px 45px at 85% 30%, rgba(60,110,40,0.5) 0%, transparent 70%),
+        radial-gradient(ellipse 50px 35px at 30% 80%, rgba(60,110,40,0.5) 0%, transparent 70%),
+        radial-gradient(ellipse 65px 40px at 75% 85%, rgba(60,110,40,0.45) 0%, transparent 70%),
+        linear-gradient(180deg, #c9962f 0%, #d9a83a 45%, #c9962f 100%);
+    }
+    .bf-unit {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      font-size: 1.15rem;
+      line-height: 1;
+      filter: drop-shadow(0 2px 2px rgba(0,0,0,0.7));
+      animation: bf-bob 1.6s ease-in-out infinite;
+      transition: opacity 0.4s;
+    }
+    .bf-unit.bf-general { font-size: 1.5rem; z-index: 5; }
+    .bf-unit .bf-tag {
+      font-size: 0.8rem;
+      font-weight: 900;
+      padding: 0 3px;
+      border-radius: 2px;
+      margin-top: -3px;
+    }
+    .bf-team-red .bf-tag { background: rgba(150,20,20,0.9); color: #ffe0b2; }
+    .bf-team-blue .bf-tag { background: rgba(20,50,150,0.9); color: #cfe2ff; }
+    @keyframes bf-bob {
+      0%, 100% { transform: translate(-50%, -50%) translateY(0); }
+      50% { transform: translate(-50%, -50%) translateY(-3px); }
+    }
+
+    .tactic-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .tactic-btn {
+      background: linear-gradient(180deg, #4a2e18 0%, #211208 100%);
+      border: 1px solid #8b5a2b;
+      color: #ffd700;
+      padding: 8px;
+      font-size: 0.8rem;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+
+    .tactic-btn:disabled {
+      opacity: 0.35;
+      cursor: not-allowed;
+      filter: grayscale(0.8);
+    }
+
+    .battle-log-bar {
+      background: #000;
+      border: 1px solid #444;
+      border-radius: 4px;
+      padding: 6px;
+      font-size: 0.8rem;
+      color: #70c6ff;
+      margin-top: 8px;
+      text-align: center;
+    }
+
+    /* 🗡️ 武將單挑畫面：仿參考圖２兩馬相對、下方戰績面板 */
+    #duel-overlay {
+      display: none;
+      position: absolute;
+      top: 0; left: 0; right: 0; bottom: 0;
+      z-index: 1900;
+      flex-direction: column;
+    }
+    .duel-scene {
+      flex: 1;
+      position: relative;
+      background: linear-gradient(180deg, #7ec8e3 0%, #bfe3f0 40%, #e8c98a 55%, #c9a15a 100%);
+      overflow: hidden;
+    }
+    .duel-scene::after {
+      content: '';
+      position: absolute;
+      left: 0; right: 0; bottom: 42%;
+      height: 22%;
+      background: linear-gradient(180deg, rgba(150,120,90,0.5), rgba(120,95,70,0.7));
+      clip-path: polygon(0% 100%, 0% 40%, 15% 60%, 30% 20%, 45% 55%, 60% 10%, 75% 50%, 90% 25%, 100% 60%, 100% 100%);
+    }
+    .duel-rider {
+      position: absolute;
+      bottom: 22%;
+      font-size: 3.2rem;
+      filter: drop-shadow(0 4px 3px rgba(0,0,0,0.5));
+    }
+    .duel-rider.duel-red { left: 12%; transform: scaleX(-1); }
+    .duel-rider.duel-blue { right: 12%; }
+    .duel-vs-text {
+      position: absolute;
+      top: 10px; left: 50%; transform: translateX(-50%);
+      font-weight: 900; color: #fff; text-shadow: 0 0 6px #000;
+      font-size: 0.9rem; background: rgba(0,0,0,0.4); padding: 3px 10px; border-radius: 10px;
+    }
+    .duel-panels {
+      background: #10151c;
+      border-top: 2px solid #4a6fa5;
+      display: grid;
+      grid-template-columns: 1fr 1.4fr 1fr;
+      padding: 10px;
+      gap: 8px;
+      font-size: 0.8rem;
+    }
+    .duel-stat-box {
+      background: #182233;
+      border: 1px solid #35507a;
+      border-radius: 6px;
+      padding: 6px;
+      text-align: center;
+    }
+    .duel-stat-box .duel-name { font-weight: 900; color: #ffd700; margin-bottom: 4px; }
+    .duel-stat-box .duel-stat-row { display: flex; justify-content: space-between; padding: 1px 4px; }
+    .duel-message-box {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      font-weight: bold;
+      color: #ffe0b2;
+      padding: 4px;
+    }
+    #duel-continue-btn { width: 100%; margin-top: 8px; padding: 8px; }
+
+    /* 底部操作面板 */
+    footer {
+      background: #1a1a1a;
+      border-top: 2px solid #333;
+      padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px)) 10px;
+      z-index: 1000;
+      flex-shrink: 0;
+    }
+    .btn-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(75px, 1fr));
+      gap: 6px;
+    }
+    button {
+      background: linear-gradient(180deg, #4a3525 0%, #2a1a0e 100%);
+      color: #f0e6d2;
+      border: 1px solid #7c5c3d;
+      padding: 8px 4px;
+      border-radius: 6px;
+      font-weight: bold;
+      font-size: 0.8rem;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+    }
+
+    /* 通用 Modal */
+    .modal {
+      display: none;
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      background: rgba(0,0,0,0.85);
+      z-index: 2000;
+      justify-content: center;
+      align-items: center;
+      padding: 15px;
+    }
+    .modal-content {
+      background: #251810;
+      border: 2px solid #8b5a2b;
+      border-radius: 8px;
+      width: 100%;
+      max-width: 600px;
+      padding: 15px;
+      color: #f3e5ab;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+    .modal-header {
+      font-size: 1.1rem;
+      font-weight: bold;
+      border-bottom: 1px solid #5c3a1e;
+      padding-bottom: 6px;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .db-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.8px !important; /* 清單類元素鎖定原始字級，不隨全域放大兩倍 */
+    }
+    .db-table th, .db-table td {
+      border: 1px solid #5c3a1e;
+      padding: 5px;
+      text-align: center;
+      font-size: 12.8px !important;
+    }
+    .db-table th { background: #382214; color: #c89b3c; }
+    /* 下拉選單（各類選擇清單）同樣鎖定原始字級 */
+    select, select option {
+      font-size: 12.8px !important;
+    }
+    .select-form-group { margin-bottom: 10px; }
+    .select-form-group label { display: block; font-weight: bold; margin-bottom: 4px; color: #ffd700; font-size: 0.85rem; }
+    .select-form-group select { width: 100%; padding: 6px; background: #111; border: 1px solid #8b5a2b; color: #f3e5ab; border-radius: 4px; }
+  </style>
+</head>
+<body>
+
+<div id="app-container">
+  <header>
+    <div class="status-group">
+      <span class="status-item" id="date-display">189 年 1 月</span>
+      <span class="phase-badge phase-odd" id="phase-display">內政月</span>
+    </div>
+    <div class="status-group">
+      <span class="status-item">💰 <span id="gold-display">1000</span></span>
+      <span class="status-item">🌾 <span id="food-display">2000</span></span>
+      <span class="status-item">🏯 領地: <span id="player-city-count">2</span></span>
+      <span class="status-item">👑 武將: <span id="my-officer-count">0</span></span>
+    </div>
+  </header>
+
+  <div id="map"></div>
+
+  <!-- ⚔️ 地圖上方對戰 Overlay -->
+  <div id="map-battle-overlay">
+    <div class="battle-header-hud">
+      <span class="team-blue" id="hud-blue-info">🔵 守方藍軍：守將 (兵力 3000)</span>
+      <span>🏯 攻城戰</span>
+    </div>
+
+    <div class="battle-header-hud" style="margin-top:-4px; margin-bottom:6px; font-size:0.8rem; color:#c89b3c;">
+      <span id="hud-terrain-info">⛰️ 地形：平原</span>
+      <span>🏯 攻城戰</span>
+    </div>
+
+    <!-- ⚔️ 上視圖戰場：士兵以陣型散佈於曠野地形，仿參考圖１ -->
+    <div class="battlefield-scene" id="battlefield-scene">
+      <div id="bf-blue-units"></div>
+      <div id="bf-red-units"></div>
+    </div>
+
+    <div class="battle-header-hud" style="margin-bottom: 6px;">
+      <span class="team-red" id="hud-red-info">🔴 攻方紅軍：關羽 (兵力 5000)</span>
+      <span style="font-size: 0.8rem; color:#aaa;">攻方固定在下</span>
+    </div>
+
+    <div class="tactic-grid">
+      <button class="tactic-btn" id="tactic-btn-attack" onclick="execTactic('attack')">⚔️ 騎兵衝鋒</button>
+      <button class="tactic-btn" id="tactic-btn-shoot" onclick="execTactic('shoot')">🏹 弓兵齊射</button>
+      <button class="tactic-btn" id="tactic-btn-encircle" onclick="execTactic('encircle')">🛡️ 步兵包圍</button>
+      <button class="tactic-btn" id="tactic-btn-duel" onclick="openDuelScreen()">🗡️ 主將單挑</button>
+    </div>
+
+    <div class="battle-log-bar" id="battle-log-text">請下達戰術指令！</div>
+  </div>
+
+  <!-- 🗡️ 武將單挑畫面：仿參考圖２，兩馬相對並顯示戰績面板，勝利可招降敵將 -->
+  <div id="duel-overlay">
+    <div class="duel-scene">
+      <div class="duel-vs-text" id="duel-vs-text">主將單挑</div>
+      <div class="duel-rider duel-red" id="duel-red-rider">🏇</div>
+      <div class="duel-rider duel-blue" id="duel-blue-rider">🏇</div>
+    </div>
+    <div class="duel-panels">
+      <div class="duel-stat-box">
+        <div class="duel-name" id="duel-red-name">關羽</div>
+        <div class="duel-stat-row"><span>體</span><span id="duel-red-hp">100</span></div>
+        <div class="duel-stat-row"><span>武</span><span id="duel-red-f">90</span></div>
+      </div>
+      <div class="duel-message-box" id="duel-message">兩軍主將對峙陣前……</div>
+      <div class="duel-stat-box">
+        <div class="duel-name" id="duel-blue-name">呂蒙</div>
+        <div class="duel-stat-row"><span>體</span><span id="duel-blue-hp">100</span></div>
+        <div class="duel-stat-row"><span>武</span><span id="duel-blue-f">80</span></div>
+      </div>
+    </div>
+    <div style="padding: 0 10px 10px;">
+      <button id="duel-continue-btn" onclick="closeDuelScreen()">⚔️ 開始交鋒</button>
+    </div>
+  </div>
+
+  <footer>
+    <div class="btn-grid">
+      <button id="btn-action" onclick="handleMainAction()">
+        <span style="font-size: 1.2rem;">🏛️</span>
+        <span id="btn-action-text">開發內政</span>
+      </button>
+      <button onclick="openMyOfficersModal()">
+        <span style="font-size: 1.2rem;">👑</span>
+        <span>在朝武將</span>
+      </button>
+      <button onclick="openDatabaseModal()">
+        <span style="font-size: 1.2rem;">📜</span>
+        <span>全武將名冊</span>
+      </button>
+      <button onclick="nextTurn()">
+        <span style="font-size: 1.2rem;">⏳</span>
+        <span>結束回合</span>
+      </button>
+      <button onclick="openSaveLoadModal()">
+        <span style="font-size: 1.2rem;">💾</span>
+        <span>存檔／讀檔</span>
+      </button>
+    </div>
+  </footer>
+</div>
+
+<div id="game-modal" class="modal">
+  <div class="modal-content">
+    <div class="modal-header">
+      <span id="modal-title">標題</span>
+      <span style="cursor:pointer;" onclick="closeModal()">✕</span>
+    </div>
+    <div class="modal-body" id="modal-body">內容</div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+  // 📱 行動裝置視窗高度修正：部分手機瀏覽器（含 Sony Xperia 內建瀏覽器）的 100vh 不會扣除
+  // 網址列／手勢列高度，導致頁尾按鈕被裁切到畫面外。此處以實際量測高度覆寫 CSS 變數。
+  function fixMobileViewportHeight() {
+    document.documentElement.style.setProperty('--app-height', window.innerHeight + 'px');
+  }
+  fixMobileViewportHeight();
+  window.addEventListener('resize', fixMobileViewportHeight);
+  window.addEventListener('orientationchange', fixMobileViewportHeight);
+
+  // 🏛️ 完整 46 座城池資料庫
+  const RAW_CITIES = [
+    {id: 1, name: "襄平", province: "幽州", coords: [41.2684, 123.1733], leader: "公孫"},
+    {id: 2, name: "北平", province: "幽州", coords: [39.9042, 116.4074], leader: "公孫"},
+    {id: 3, name: "薊", province: "幽州", coords: [39.9500, 116.3000], leader: "劉"},
+    {id: 4, name: "晉陽", province: "幷州", coords: [37.8706, 112.5489], leader: "張"},
+    {id: 5, name: "南皮", province: "冀州", coords: [38.0311, 116.7028], leader: "袁"},
+    {id: 6, name: "平原", province: "青州", coords: [37.1661, 116.4344], leader: "劉"},
+    {id: 7, name: "鄴", province: "冀州", coords: [36.2625, 114.3608], leader: "袁"},
+    {id: 8, name: "北海", province: "青州", coords: [36.7069, 119.1617], leader: "孔"},
+    {id: 9, name: "濮陽", province: "兗州", coords: [35.7618, 115.0292], leader: "呂"},
+    {id: 10, name: "陳留", province: "兗州", coords: [34.7986, 114.3486], leader: "曹"},
+    {id: 11, name: "洛陽", province: "司隸", coords: [34.6197, 112.4540], leader: "董"},
+    {id: 12, name: "長安", province: "司隸", coords: [34.3416, 108.9398], leader: "董"},
+    {id: 13, name: "許昌", province: "豫州", coords: [34.0353, 113.8261], leader: "曹"},
+    {id: 14, name: "汝南", province: "豫州", coords: [32.9772, 114.3444], leader: "袁"},
+    {id: 15, name: "下邳", province: "徐州", coords: [34.3125, 117.9158], leader: "陶"},
+    {id: 16, name: "小沛", province: "徐州", coords: [34.6853, 116.8322], leader: "劉"},
+    {id: 17, name: "建業", province: "揚州", coords: [32.0603, 118.7969], leader: "孫"},
+    {id: 18, name: "吳", province: "揚州", coords: [31.2989, 120.5853], leader: "孫"},
+    {id: 19, name: "會稽", province: "揚州", coords: [29.9958, 120.5861], leader: "嚴"},
+    {id: 20, name: "廬江", province: "揚州", coords: [30.6300, 117.1500], leader: "袁"},
+    {id: 21, name: "柴桑", province: "揚州", coords: [29.7050, 115.9861], leader: "孫"},
+    {id: 22, name: "襄陽", province: "荊州", coords: [32.0089, 112.1225], leader: "劉"},
+    {id: 23, name: "江陵", province: "荊州", coords: [30.3325, 112.2417], leader: "劉"},
+    {id: 24, name: "長沙", province: "荊州", coords: [28.2282, 112.9388], leader: "韓"},
+    {id: 25, name: "零陵", province: "荊州", coords: [26.2208, 111.6183], leader: "劉"},
+    {id: 26, name: "桂陽", province: "荊州", coords: [25.7725, 112.9903], leader: "趙"},
+    {id: 27, name: "武陵", province: "荊州", coords: [29.0317, 111.6983], leader: "金"},
+    {id: 28, name: "漢中", province: "益州", coords: [33.0778, 107.0303], leader: "張"},
+    {id: 29, name: "成都", province: "益州", coords: [30.5728, 104.0668], leader: "劉"},
+    {id: 30, name: "梓潼", province: "益州", coords: [31.6358, 105.1633], leader: "劉"},
+    {id: 31, name: "江州", province: "益州", coords: [29.5630, 106.5516], leader: "劉"},
+    {id: 32, name: "建寧", province: "益州", coords: [25.0453, 103.7928], leader: "雍"},
+    {id: 33, name: "雲南", province: "益州", coords: [25.0389, 102.7183], leader: "孟"},
+    {id: 34, name: "武威", province: "涼州", coords: [37.9283, 102.6372], leader: "馬"},
+    {id: 35, name: "西平", province: "涼州", coords: [36.6209, 101.7782], leader: "韓"},
+    {id: 36, name: "天水", province: "涼州", coords: [34.5808, 105.7247], leader: "馬"},
+    {id: 37, name: "南海", province: "交州", coords: [23.1291, 113.2644], leader: "士"},
+    {id: 38, name: "交趾", province: "交州", coords: [21.0285, 105.8542], leader: "士"},
+    {id: 39, name: "江夏", province: "荊州", coords: [30.5489, 114.3283], leader: "劉"},
+    {id: 40, name: "壽春", province: "揚州", coords: [32.5786, 116.7828], leader: "袁"},
+    {id: 41, name: "宛", province: "荊州", coords: [32.9908, 112.5283], leader: "張"},
+    {id: 42, name: "上庸", province: "荊州", coords: [32.2225, 110.2317], leader: "申"},
+    {id: 43, name: "永安", province: "益州", coords: [31.0283, 109.4683], leader: "劉"},
+    {id: 44, name: "廣陵", province: "徐州", coords: [32.3942, 119.4128], leader: "陳"},
+    {id: 45, name: "焦郡", province: "豫州", coords: [33.8694, 115.7708], leader: "曹"},
+    {id: 46, name: "安定", province: "涼州", coords: [35.5397, 106.6811], leader: "董"}
+  ];
+
+  // 🧱 完整 12 座關隘港口
+  const RAW_PASSES = [
+    {name: "虎牢關", type: "關隘", coords: [34.7200, 113.1500]}, {name: "函谷關", type: "關隘", coords: [34.6200, 111.0000]},
+    {name: "潼關", type: "關隘", coords: [34.5400, 110.2400]}, {name: "郿塢", type: "關隘", coords: [34.2600, 107.8200]},
+    {name: "劍閣", type: "關隘", coords: [32.2800, 105.5200]}, {name: "葭萌關", type: "關隘", coords: [32.4200, 105.7800]},
+    {name: "陽平關", type: "關隘", coords: [33.1500, 106.6200]}, {name: "武關", type: "關隘", coords: [33.7200, 110.4500]},
+    {name: "濡須口", type: "港口", coords: [31.5000, 117.8000]}, {name: "赤壁", type: "港口", coords: [29.8700, 113.6200]},
+    {name: "官渡", type: "港口", coords: [34.9000, 114.6000]}, {name: "烏巢", type: "港口", coords: [35.1000, 114.4000]}
+  ];
+
+  // 👑 真實《三國志》歷史武將資料庫 (完全摒棄虛擬隨機生成)
+  const OFFICERS_DATA = [
+    // 蜀漢主力
+    { id: 1, name: "劉備", wl: 78, ww: 52, f: 75, i: 78, p: 80, c: 99, owner: "player", location: "成都" },
+    { id: 2, name: "關羽", wl: 99, ww: 84, f: 98, i: 84, p: 62, c: 95, owner: "player", location: "成都" },
+    { id: 3, name: "張飛", wl: 98, ww: 60, f: 99, i: 35, p: 22, c: 45, owner: "player", location: "成都" },
+    { id: 4, name: "諸葛亮", wl: 92, ww: 78, f: 61, i: 100, p: 100, c: 98, owner: "player", location: "成都" },
+    { id: 5, name: "趙雲", wl: 97, ww: 80, f: 98, i: 85, p: 78, c: 95, owner: "player", location: "梓潼" },
+    { id: 6, name: "馬超", wl: 93, ww: 42, f: 97, i: 44, p: 26, c: 82, owner: "player", location: "梓潼" },
+    { id: 7, name: "黃忠", wl: 86, ww: 55, f: 93, i: 60, p: 52, c: 75, owner: "player", location: "江州" },
+    { id: 8, name: "龐統", wl: 85, ww: 70, f: 34, i: 97, p: 85, c: 69, owner: "player", location: "成都" },
+    { id: 9, name: "魏延", wl: 89, ww: 68, f: 92, i: 69, p: 45, c: 40, owner: "player", location: "梓潼" },
+    { id: 10, name: "薑維", wl: 90, ww: 72, f: 89, i: 90, p: 67, c: 80, owner: "player", location: "成都" },
+    { id: 11, name: "法正", wl: 82, ww: 50, f: 47, i: 94, p: 78, c: 62, owner: "player", location: "成都" },
+
+    // 曹魏群英
+    { id: 20, name: "曹操", wl: 96, ww: 75, f: 86, i: 95, p: 94, c: 98, owner: "enemy", location: "許昌" },
+    { id: 21, name: "夏侯惇", wl: 91, ww: 55, f: 92, i: 62, p: 70, c: 88, owner: "enemy", location: "陳留" },
+    { id: 22, name: "夏侯淵", wl: 90, ww: 50, f: 91, i: 61, p: 55, c: 78, owner: "enemy", location: "許昌" },
+    { id: 23, name: "張遼", wl: 95, ww: 78, f: 92, i: 78, p: 58, c: 87, owner: "enemy", location: "鄴" },
+    { id: 24, name: "張郃", wl: 89, ww: 60, f: 89, i: 69, p: 57, c: 72, owner: "enemy", location: "鄴" },
+    { id: 25, name: "徐晃", wl: 88, ww: 62, f: 90, i: 74, p: 48, c: 71, owner: "enemy", location: "許昌" },
+    { id: 26, name: "司馬懿", wl: 98, ww: 82, f: 63, i: 96, p: 93, c: 87, owner: "enemy", location: "洛陽" },
+    { id: 27, name: "郭嘉", wl: 84, ww: 40, f: 15, i: 98, p: 84, c: 81, owner: "enemy", location: "許昌" },
+    { id: 28, name: "荀彧", wl: 60, ww: 45, f: 14, i: 95, p: 99, c: 93, owner: "enemy", location: "許昌" },
+    { id: 29, name: "許褚", wl: 80, ww: 40, f: 96, i: 36, p: 20, c: 65, owner: "enemy", location: "許昌" },
+    { id: 30, name: "典韋", wl: 72, ww: 35, f: 97, i: 29, p: 11, c: 58, owner: "enemy", location: "陳留" },
+
+    // 東吳水軍
+    { id: 40, name: "孫權", wl: 82, ww: 88, f: 70, i: 83, p: 88, c: 95, owner: "enemy", location: "建業" },
+    { id: 41, name: "孫策", wl: 92, ww: 89, f: 92, i: 69, p: 70, c: 92, owner: "enemy", location: "建業" },
+    { id: 42, name: "周瑜", wl: 95, ww: 100, f: 80, i: 97, p: 86, c: 96, owner: "enemy", location: "柴桑" },
+    { id: 43, name: "陸遜", wl: 96, ww: 98, f: 69, i: 95, p: 87, c: 90, owner: "enemy", location: "建業" },
+    { id: 44, name: "甘寧", wl: 88, ww: 94, f: 94, i: 76, p: 18, c: 58, owner: "enemy", location: "柴桑" },
+    { id: 45, name: "太史慈", wl: 85, ww: 82, f: 93, i: 66, p: 58, c: 79, owner: "enemy", location: "吳" },
+    { id: 46, name: "魯肅", wl: 80, ww: 88, f: 56, i: 92, p: 90, c: 89, owner: "enemy", location: "柴桑" },
+    { id: 47, name: "呂蒙", wl: 91, ww: 95, f: 81, i: 89, p: 78, c: 82, owner: "enemy", location: "建業" },
+
+    // 他勢力猛將
+    { id: 60, name: "呂布", wl: 100, ww: 40, f: 100, i: 26, p: 13, c: 58, owner: "enemy", location: "濮陽" },
+    { id: 61, name: "董卓", wl: 87, ww: 42, f: 87, i: 69, p: 52, c: 35, owner: "enemy", location: "洛陽" },
+    { id: 62, name: "袁紹", wl: 82, ww: 60, f: 69, i: 70, p: 73, c: 84, owner: "enemy", location: "鄴" },
+    { id: 63, name: "袁術", wl: 65, ww: 58, f: 61, i: 62, p: 44, c: 38, owner: "enemy", location: "壽春" },
+    { id: 64, name: "顏良", wl: 88, ww: 45, f: 94, i: 42, p: 31, c: 52, owner: "enemy", location: "鄴" },
+    { id: 65, name: "文醜", wl: 87, ww: 40, f: 93, i: 31, p: 24, c: 49, owner: "enemy", location: "鄴" },
+    { id: 66, name: "高順", wl: 88, ww: 35, f: 86, i: 60, p: 46, c: 70, owner: "enemy", location: "濮陽" },
+    { id: 67, name: "華雄", wl: 82, ww: 30, f: 91, i: 41, p: 28, c: 45, owner: "enemy", location: "洛陽" }
+  ];
+
+  // 兵種相剋表（步、騎、弓循環克制，符合光榮/群英傳系列兵種相剋傳統）
+  const UNIT_TYPES = ['infantry', 'cavalry', 'archer'];
+  const UNIT_LABEL = { infantry: '步兵', cavalry: '騎兵', archer: '弓兵' };
+  const COUNTER_MAP = { infantry: 'archer', archer: 'cavalry', cavalry: 'infantry' }; // key 克制 value
+
+  let gameState = {
+    year: 189, month: 1, gold: 1000, food: 2000, cities: {}, passes: {}, officerStamina: {}
+  };
+
+  RAW_CITIES.forEach(c => {
+    let owner = (c.id === 29 || c.id === 30) ? "player" : (c.id % 2 === 0 ? "enemy" : "neutral");
+    let leader = owner === "player" ? "劉" : c.leader;
+    gameState.cities[c.id] = {
+      ...c, owner: owner, leader: leader,
+      dev: 35 + (c.id * 3) % 40,
+      soldier: 3000 + (c.id * 400) % 5000,
+      def: 10 + (c.id * 7) % 30,           // 🧱 城防：削減來犯傷害
+      loyalty: 60 + (c.id * 5) % 30,        // ❤️ 民心：影響稅收與叛亂風險
+      garrison: UNIT_TYPES[c.id % 3],       // 🛡️ 主防禦兵種：步/騎/弓循環分配
+      terrain: getCityTerrain(c.province),  // ⛰️ 地形：影響城防與兵種發揮（仿群英傳V地圖地形系統）
+      governor: null                        // 👤 太守（自動內政）
+    };
+  });
+
+  // 依州郡粗略劃分地形，山地不利騎兵衝鋒、水域利於弓弩、平原利於騎兵突擊
+  function getCityTerrain(province) {
+    if (['幽州', '幷州', '涼州', '益州'].includes(province)) return 'mountain';
+    if (['徐州', '揚州', '荊州'].includes(province)) return 'water';
+    return 'plain';
+  }
+  const TERRAIN_LABEL = { mountain: '⛰️ 山地', water: '🌊 水域', plain: '🌾 平原' };
+  // 地形對各兵種攻擊的傷害倍率（僅影響攻方對守方造成的傷害）
+  const TERRAIN_MODIFIER = {
+    mountain: { cavalry: 0.75, archer: 1.0, infantry: 1.05 },
+    water:    { cavalry: 0.85, archer: 1.15, infantry: 1.0 },
+    plain:    { cavalry: 1.10, archer: 1.0, infantry: 1.0 }
+  };
+  const TERRAIN_DEF_BONUS = { mountain: 15, water: 5, plain: 0 }; // 額外城防加成
+
+  // 每位武將初始體力 100，出征與內政皆會消耗，回合結束回城休息可回復
+  OFFICERS_DATA.forEach(o => { gameState.officerStamina[o.id] = 100; });
+
+  RAW_PASSES.forEach((p, idx) => {
+    gameState.passes[idx] = { ...p, icon: p.type === "關隘" ? "🧱" : "⚓" };
+  });
+
+  let map;
+  let markers = {};
+  let activeBattle = null;
+
+  function initMap() {
+    map = L.map('map', { zoomControl: false }).setView([30.5000, 105.0000], 6);
+
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 12, maxNativeZoom: 8, minZoom: 4,
+      attribution: 'Tiles &copy; Esri &mdash; Source: US National Park Service (Natural Earth Physical Map)'
+    }).addTo(map);
+
+    renderMapMarkers();
+  }
+
+  // 渲染城池：統一用 🏯，帶黑底黃字標籤
+  function renderMapMarkers() {
+    Object.values(markers).forEach(m => map.removeLayer(m));
+    markers = {};
+
+    for (let key in gameState.cities) {
+      let city = gameState.cities[key];
+      let isPlayer = city.owner === 'player';
+      let isEnemy = city.owner === 'enemy';
+
+      let markerClass = isPlayer ? 'player-city' : (isEnemy ? 'enemy-city' : 'neutral-city');
+      let badgeHtml = (city.owner !== 'neutral') ? `<div class="leader-badge">${city.leader}</div>` : '';
+
+      let htmlContent = `
+        <div class="city-marker-container ${markerClass}">
+          ${badgeHtml}
+          <div class="city-icon">🏯</div>
+          <div class="city-label">${city.name}</div>
+        </div>
+      `;
+
+      let customIcon = L.divIcon({
+        className: 'custom-city-divicon',
+        html: htmlContent,
+        iconSize: [60, 55],
+        iconAnchor: [30, 27]
+      });
+
+      let marker = L.marker(city.coords, { icon: customIcon }).addTo(map);
+      marker.on('click', () => {
+        let cityOfficers = OFFICERS_DATA.filter(o => o.owner === 'player' && o.location === city.name).map(o => o.name).join('、') || '無武將駐紮';
+        let governorName = city.governor ? OFFICERS_DATA.find(o => o.id === city.governor)?.name : '未設置';
+        showModal(city.name + " (" + city.province + ")", `
+          <b>勢力：</b>${isPlayer ? '🚩 我方 (主公: 劉)' : (isEnemy ? `⚔️ 敵方 (主公: ${city.leader})` : '⚪ 中立城池')}<br>
+          <b>商業開發：</b>${city.dev}<br>
+          <b>守軍兵力：</b>${city.soldier}<br>
+          <b>城防：</b>${city.def}　<b>民心：</b>${city.loyalty}<br>
+          <b>主防兵種：</b>${UNIT_LABEL[city.garrison]}<br>
+          <b>地形：</b>${TERRAIN_LABEL[city.terrain]}<br>
+          <b>太守：</b>${isPlayer ? governorName : '－'}<br>
+          <b>駐紮武將：</b>${cityOfficers}<br>
+        `);
+      });
+      markers['city_' + key] = marker;
+    }
+
+    // 關隘港口渲染
+    for (let key in gameState.passes) {
+      let pass = gameState.passes[key];
+      let htmlContent = `
+        <div class="city-marker-container pass-marker">
+          <div class="city-icon" style="font-size:1.2rem;">${pass.icon}</div>
+          <div class="city-label">${pass.name}</div>
+        </div>
+      `;
+
+      let customIcon = L.divIcon({
+        className: 'custom-pass-divicon',
+        html: htmlContent,
+        iconSize: [50, 45],
+        iconAnchor: [25, 22]
+      });
+
+      let marker = L.marker(pass.coords, { icon: customIcon }).addTo(map);
+      markers['pass_' + key] = marker;
+    }
+  }
+
+  function updateUI() {
+    document.getElementById('date-display').innerText = `${gameState.year} 年 ${gameState.month} 月`;
+    document.getElementById('gold-display').innerText = gameState.gold;
+    document.getElementById('food-display').innerText = gameState.food;
+
+    let playerCities = Object.values(gameState.cities).filter(c => c.owner === 'player').length;
+    let myOfficers = OFFICERS_DATA.filter(o => o.owner === 'player').length;
+
+    document.getElementById('player-city-count').innerText = playerCities;
+    document.getElementById('my-officer-count').innerText = myOfficers;
+
+    let isOddMonth = gameState.month % 2 !== 0;
+    let phaseBadge = document.getElementById('phase-display');
+    let btnText = document.getElementById('btn-action-text');
+
+    if (isOddMonth) {
+      phaseBadge.innerText = "單數月：內政";
+      phaseBadge.className = "phase-badge phase-odd";
+      btnText.innerText = "開發內政";
+    } else {
+      phaseBadge.innerText = "雙數月：出征";
+      phaseBadge.className = "phase-badge phase-even";
+      btnText.innerText = "選城出征";
+    }
+  }
+
+  function handleMainAction() {
+    if (gameState.month % 2 !== 0) {
+      openPoliticsModal();
+    } else {
+      openBattleSelectModal();
+    }
+  }
+
+  // 內政指令定義（仿SEGA《三國志列傳》視察情況面：開發／徵兵／築城／福利等子指令）
+  const POLITICS_ACTIONS = {
+    develop: { label: '💰 開發商業', cost: 100, stamina: 15, desc: '提升城池開發度，增加稅收與兵力上限' },
+    recruit: { label: '⚔️ 徵兵訓練', cost: 150, stamina: 20, desc: '徵募並訓練士兵，提升駐守兵力' },
+    fortify: { label: '🧱 修築城防', cost: 120, stamina: 15, desc: '強化城牆防禦，降低受攻擊時的傷害' },
+    relief:  { label: '❤️ 賑濟福利', cost: 80,  stamina: 10, desc: '安撫百姓，提升民心，降低叛亂風險' }
+  };
+
+  function openPoliticsModal() {
+    let myOfficers = OFFICERS_DATA.filter(o => o.owner === 'player' && gameState.officerStamina[o.id] >= 10);
+    let myCities = Object.values(gameState.cities).filter(c => c.owner === 'player');
+
+    let content = `
+      <div class="select-form-group">
+        <label>選擇內政指令：</label>
+        <select id="politics-action-select" onchange="document.getElementById('politics-action-desc').innerText = POLITICS_ACTIONS[this.value].desc + '（耗金 ' + POLITICS_ACTIONS[this.value].cost + '，耗體力 ' + POLITICS_ACTIONS[this.value].stamina + '）'">
+          ${Object.entries(POLITICS_ACTIONS).map(([key, a]) => `<option value="${key}">${a.label}</option>`).join('')}
+        </select>
+        <div id="politics-action-desc" style="font-size:0.8rem; color:#aaa; margin-top:4px;">${POLITICS_ACTIONS.develop.desc}（耗金 ${POLITICS_ACTIONS.develop.cost}，耗體力 ${POLITICS_ACTIONS.develop.stamina}）</div>
+      </div>
+      <div class="select-form-group">
+        <label>選擇執行城池：</label>
+        <select id="politics-city-select">
+          ${myCities.map(c => `<option value="${c.id}">${c.name} (開發:${c.dev} 城防:${c.def} 民心:${c.loyalty}${c.governor ? ' 👤太守:'+OFFICERS_DATA.find(o=>o.id===c.governor).name : ''})</option>`).join('')}
+        </select>
+      </div>
+      <div class="select-form-group">
+        <label>選擇派遣文武官員（體力需≥10）：</label>
+        <select id="politics-officer-select">
+          ${myOfficers.map(o => `<option value="${o.id}">${o.name} (政治:${o.p} 體力:${gameState.officerStamina[o.id]})</option>`).join('')}
+        </select>
+      </div>
+      <button onclick="executePolitics()" style="width:100%; margin-top:10px; padding:10px;">確認執行內政</button>
+      <button onclick="openGovernorModal()" style="width:100%; margin-top:8px; padding:8px; background:#2c1d11;">👤 任命太守（自動內政）</button>
+    `;
+
+    showModal("🏛️ 內政指令派遣", content);
+  }
+
+  function executePolitics() {
+    let actionKey = document.getElementById('politics-action-select').value;
+    let action = POLITICS_ACTIONS[actionKey];
+
+    if (gameState.gold < action.cost) {
+      showModal("提示", "金錢不足，無法執行此項內政！");
+      return;
+    }
+
+    let cityId = document.getElementById('politics-city-select').value;
+    let officerId = document.getElementById('politics-officer-select').value;
+
+    let targetCity = gameState.cities[cityId];
+    let targetOfficer = OFFICERS_DATA.find(o => o.id == officerId);
+
+    let boost = Math.floor(targetOfficer.p / 10) + 3;
+    let resultMsg = "";
+
+    if (actionKey === 'develop') {
+      targetCity.dev += boost;
+      resultMsg = `開發度增加 <b>+${boost}</b>（現為 ${targetCity.dev}）`;
+    } else if (actionKey === 'recruit') {
+      let soldierBoost = boost * 100;
+      targetCity.soldier += soldierBoost;
+      resultMsg = `徵得士兵 <b>+${soldierBoost}</b>（現為 ${targetCity.soldier}）`;
+    } else if (actionKey === 'fortify') {
+      targetCity.def = Math.min(99, targetCity.def + boost);
+      resultMsg = `城防提升 <b>+${boost}</b>（現為 ${targetCity.def}）`;
+    } else if (actionKey === 'relief') {
+      targetCity.loyalty = Math.min(100, targetCity.loyalty + boost);
+      resultMsg = `民心提升 <b>+${boost}</b>（現為 ${targetCity.loyalty}）`;
+    }
+
+    gameState.gold -= action.cost;
+    gameState.officerStamina[targetOfficer.id] = Math.max(0, gameState.officerStamina[targetOfficer.id] - action.stamina);
+
+    updateUI();
+    showModal("內政成果", `<b>${targetOfficer.name}</b> 在 <b>${targetCity.name}</b> 執行「${action.label}」！<br>${resultMsg}。<br>體力剩餘：${gameState.officerStamina[targetOfficer.id]}`);
+  }
+
+  // 👤 太守任命：任命後每回合自動依政治力小幅開發內政，減省手動操作（仿三國群英傳8輔臣系統）
+  function openGovernorModal() {
+    let myOfficers = OFFICERS_DATA.filter(o => o.owner === 'player');
+    let myCities = Object.values(gameState.cities).filter(c => c.owner === 'player');
+
+    let content = `
+      <div class="select-form-group">
+        <label>選擇城池：</label>
+        <select id="governor-city-select">
+          ${myCities.map(c => `<option value="${c.id}">${c.name}${c.governor ? '（現任太守：'+OFFICERS_DATA.find(o=>o.id===c.governor).name+'）' : '（未設太守）'}</option>`).join('')}
+        </select>
+      </div>
+      <div class="select-form-group">
+        <label>選擇太守人選：</label>
+        <select id="governor-officer-select">
+          <option value="">－ 解除太守 －</option>
+          ${myOfficers.map(o => `<option value="${o.id}">${o.name} (政治: ${o.p})</option>`).join('')}
+        </select>
+      </div>
+      <button onclick="executeAssignGovernor()" style="width:100%; margin-top:10px; padding:8px;">確認任命</button>
+    `;
+    showModal("👤 太守任命", content);
+  }
+
+  function executeAssignGovernor() {
+    let cityId = document.getElementById('governor-city-select').value;
+    let officerId = document.getElementById('governor-officer-select').value;
+    let targetCity = gameState.cities[cityId];
+    targetCity.governor = officerId ? Number(officerId) : null;
+    updateUI();
+    showModal("任命結果", targetCity.governor
+      ? `<b>${OFFICERS_DATA.find(o=>o.id===targetCity.governor).name}</b> 已就任 <b>${targetCity.name}</b> 太守，將於每回合自動處理內政。`
+      : `<b>${targetCity.name}</b> 已解除太守職務。`);
+  }
+
+  function openBattleSelectModal() {
+    let enemyCities = Object.values(gameState.cities).filter(c => c.owner !== 'player');
+    let myOfficers = OFFICERS_DATA.filter(o => o.owner === 'player' && gameState.officerStamina[o.id] >= 30);
+
+    let content = `
+      <div class="select-form-group">
+        <label>選擇攻打目標城池：</label>
+        <select id="battle-city-select">
+          ${enemyCities.map(c => `<option value="${c.id}">${c.name} (${c.owner === 'enemy' ? '敵方 ' + c.leader : '中立'}｜守軍:${c.soldier}｜城防:${c.def}｜主防:${UNIT_LABEL[c.garrison]}｜${TERRAIN_LABEL[c.terrain]})</option>`).join('')}
+        </select>
+      </div>
+      <div class="select-form-group">
+        <label>選擇出征主將（體力需≥30）：</label>
+        <select id="battle-officer-select">
+          ${myOfficers.length ? myOfficers.map(o => `<option value="${o.id}">${o.name} (武力:${o.f} 陸戰:${o.wl} 智力:${o.i} 體力:${gameState.officerStamina[o.id]})</option>`).join('') : '<option value="">－ 無體力充足的可用武將 －</option>'}
+        </select>
+      </div>
+      <button onclick="startMapZoomBattle()" style="width:100%; margin-top:10px; padding:8px; background:#c62828; color:#fff;">出征（地圖自動放大）</button>
+      <button onclick="executeSowDiscord()" style="width:100%; margin-top:8px; padding:8px; background:#4a2e18;">🗝️ 先遣離間計（耗金 200，依智力判定成功率，削弱守軍）</button>
+    `;
+
+    showModal("⚔️ 選擇出征目標", content);
+  }
+
+  // 🗝️ 離間計：出征前可派遣智將策反，成功則削弱守軍兵力（仿SEGA原版「計策」外交子指令）
+  function executeSowDiscord() {
+    if (gameState.gold < 200) { showModal("提示", "金錢不足，無法施行離間計！"); return; }
+
+    let cityId = document.getElementById('battle-city-select').value;
+    let officerId = document.getElementById('battle-officer-select').value;
+    if (!officerId) { showModal("提示", "無可用武將施行離間計！"); return; }
+
+    let targetCity = gameState.cities[cityId];
+    let agent = OFFICERS_DATA.find(o => o.id == officerId);
+    gameState.gold -= 200;
+
+    let successRate = agent.i / 130; // 智力越高成功率越高
+    if (Math.random() < successRate) {
+      let reduce = Math.floor(targetCity.soldier * (0.1 + Math.random() * 0.1));
+      targetCity.soldier = Math.max(500, targetCity.soldier - reduce);
+      showModal("離間計成功", `<b>${agent.name}</b> 成功策反 <b>${targetCity.name}</b> 守軍！<br>敵軍兵力減少 <b>${reduce}</b>（現為 ${targetCity.soldier}）。`);
+    } else {
+      showModal("離間計失敗", `<b>${agent.name}</b> 的離間計被識破，未能奏效。`);
+    }
+    updateUI();
+  }
+
+  function startMapZoomBattle() {
+    let cityId = document.getElementById('battle-city-select').value;
+    let officerId = document.getElementById('battle-officer-select').value;
+    if (!officerId) { showModal("提示", "無可用武將可出征！"); return; }
+
+    let targetCity = gameState.cities[cityId];
+    let redHero = OFFICERS_DATA.find(o => o.id == officerId);
+
+    closeModal();
+    openDeploymentModal(targetCity, redHero);
+  }
+
+  // 🏳️ 排兵佈陣：出征前依主將專長給予預設兵力配比，玩家可自行調整步/騎/弓三兵種兵力池（仿群英傳「兵種配置」）
+  function openDeploymentModal(targetCity, redHero) {
+    let total = 5000;
+    // 依主將屬性給預設配比：武力高偏騎兵、智力高偏弓兵、其餘為步兵
+    let cavRatio = redHero.f / (redHero.f + redHero.i + 60);
+    let arcRatio = redHero.i / (redHero.f + redHero.i + 60);
+    let defCav = Math.round(total * cavRatio / 100) * 100;
+    let defArc = Math.round(total * arcRatio / 100) * 100;
+    let defInf = total - defCav - defArc;
+
+    let content = `
+      <div style="font-size:0.8rem; color:#c89b3c; margin-bottom:8px;">
+        目標：<b>${targetCity.name}</b>（${TERRAIN_LABEL[targetCity.terrain]}｜守軍主防：${UNIT_LABEL[targetCity.garrison]}）<br>
+        地形將影響各兵種傷害發揮，請合理分配 ${total} 兵力。
+      </div>
+      <div class="select-form-group">
+        <label>🗡️ 步兵：<span id="deploy-inf-val">${defInf}</span></label>
+        <input type="range" id="deploy-inf" min="0" max="${total}" step="100" value="${defInf}" style="width:100%;" oninput="syncDeployTotal()">
+      </div>
+      <div class="select-form-group">
+        <label>🐎 騎兵：<span id="deploy-cav-val">${defCav}</span></label>
+        <input type="range" id="deploy-cav" min="0" max="${total}" step="100" value="${defCav}" style="width:100%;" oninput="syncDeployTotal()">
+      </div>
+      <div class="select-form-group">
+        <label>🏹 弓兵：<span id="deploy-arc-val">${defArc}</span></label>
+        <input type="range" id="deploy-arc" min="0" max="${total}" step="100" value="${defArc}" style="width:100%;" oninput="syncDeployTotal()">
+      </div>
+      <div style="font-size:0.8rem; margin:6px 0;" id="deploy-total-hint">總兵力：${total} / ${total}</div>
+      <button id="deploy-confirm-btn" onclick="confirmDeployment()" style="width:100%; margin-top:6px; padding:10px; background:#c62828; color:#fff;">🚩 發起總攻</button>
+    `;
+    window._deployCtx = { targetCity, redHero, total };
+    showModal("🏳️ 排兵佈陣", content);
+    syncDeployTotal();
+  }
+
+  function syncDeployTotal() {
+    let inf = Number(document.getElementById('deploy-inf').value);
+    let cav = Number(document.getElementById('deploy-cav').value);
+    let arc = Number(document.getElementById('deploy-arc').value);
+    document.getElementById('deploy-inf-val').innerText = inf;
+    document.getElementById('deploy-cav-val').innerText = cav;
+    document.getElementById('deploy-arc-val').innerText = arc;
+    let sum = inf + cav + arc;
+    let total = window._deployCtx.total;
+    let hint = document.getElementById('deploy-total-hint');
+    hint.innerText = `總兵力：${sum} / ${total}`;
+    hint.style.color = sum > total ? '#ff5252' : '#7fdc7f';
+    document.getElementById('deploy-confirm-btn').disabled = sum > total || sum === 0;
+  }
+
+  function confirmDeployment() {
+    let { targetCity, redHero } = window._deployCtx;
+    let inf = Number(document.getElementById('deploy-inf').value);
+    let cav = Number(document.getElementById('deploy-cav').value);
+    let arc = Number(document.getElementById('deploy-arc').value);
+
+    gameState.officerStamina[redHero.id] = Math.max(0, gameState.officerStamina[redHero.id] - 30);
+    closeModal();
+
+    let blueOfficer = OFFICERS_DATA.find(o => o.owner === 'enemy' && o.location === targetCity.name) || OFFICERS_DATA[11];
+
+    activeBattle = {
+      cityId: targetCity.id,
+      cityName: targetCity.name,
+      coords: targetCity.coords,
+      terrain: targetCity.terrain,
+      red: { id: redHero.id, name: redHero.name, f: redHero.f, wl: redHero.wl, i: redHero.i, infantry: inf, cavalry: cav, archer: arc },
+      blue: { id: blueOfficer.id, name: blueOfficer.name, f: blueOfficer.f, wl: blueOfficer.wl, soldier: targetCity.soldier, def: targetCity.def, garrison: targetCity.garrison },
+      pendingLogExtra: ""
+    };
+
+    // 出發城池：優先取主將現駐紮城池，找不到則取最近的我方城池
+    let homeCity = Object.values(gameState.cities).find(c => c.owner === 'player' && c.name === redHero.location)
+      || Object.values(gameState.cities).filter(c => c.owner === 'player')[0];
+
+    marchArmyToTarget(homeCity.coords, targetCity.coords, redTotalSoldier(activeBattle.red));
+  }
+
+  // 🚩 行軍系統：將出征兵力具象化為地圖上的可見移動單位，沿路線行軍至目標城池（仿SEGA原版行軍面）
+  function marchArmyToTarget(fromCoords, toCoords, troopCount) {
+    map.flyTo(fromCoords, 7, { duration: 1 });
+
+    let routeLine = L.polyline([fromCoords, toCoords], { color: '#ffd700', weight: 2, dashArray: '6,6', opacity: 0.8 }).addTo(map);
+    let marchIcon = L.divIcon({
+      className: 'march-unit-icon',
+      html: `<div class="march-unit-badge">🚩<span class="march-unit-count">${troopCount}</span></div>`,
+      iconSize: [40, 40], iconAnchor: [20, 20]
+    });
+    let marchMarker = L.marker(fromCoords, { icon: marchIcon }).addTo(map);
+
+    let steps = 60, currentStep = 0;
+    let marchTimer = setInterval(() => {
+      currentStep++;
+      let t = currentStep / steps;
+      let lat = fromCoords[0] + (toCoords[0] - fromCoords[0]) * t;
+      let lng = fromCoords[1] + (toCoords[1] - fromCoords[1]) * t;
+      marchMarker.setLatLng([lat, lng]);
+
+      // 行軍過程中鏡頭緩緩跟隨，模擬大地圖上的即時移動
+      if (currentStep % 15 === 0) map.panTo([lat, lng], { animate: true, duration: 0.6 });
+
+      if (currentStep >= steps) {
+        clearInterval(marchTimer);
+        map.removeLayer(marchMarker);
+        map.removeLayer(routeLine);
+        triggerEncounterTransition();
+      }
+    }, 1500 / steps);
+  }
+
+  // ⚔️ 遭遇戰視角切換：地圖大幅拉近並顯示過場字卡，再翻轉為上視圖士兵對戰畫面
+  function triggerEncounterTransition() {
+    let flash = document.createElement('div');
+    flash.className = 'encounter-flash';
+    flash.innerText = '⚔️ 遭遇戰！';
+    document.getElementById('app-container').appendChild(flash);
+
+    map.flyTo(activeBattle.coords, 10, { duration: 1.2 });
+
+    setTimeout(() => {
+      flash.remove();
+      let overlay = document.getElementById('map-battle-overlay');
+      overlay.style.display = 'block';
+      overlay.classList.remove('overlay-clash-in');
+      void overlay.offsetWidth; // 重新觸發CSS動畫
+      overlay.classList.add('overlay-clash-in');
+      updateBattleOverlayUI(`両軍於${activeBattle.cityName}城下遭遇！${TERRAIN_LABEL[activeBattle.terrain]}地形，善用相剋兵種與地形優勢可獲得傷害加成！`);
+    }, 1000);
+  }
+
+  function redTotalSoldier(b) { return b.infantry + b.cavalry + b.archer; }
+
+  function updateBattleOverlayUI(logMsg) {
+    let b = activeBattle;
+    let redTotal = redTotalSoldier(b.red);
+
+    document.getElementById('hud-blue-info').innerText = `🔵 守方藍軍：${b.blue.name} (兵力 ${b.blue.soldier}｜城防 ${b.blue.def}｜主防 ${UNIT_LABEL[b.blue.garrison]})`;
+    document.getElementById('hud-red-info').innerText = `🔴 攻方紅軍：${b.red.name} (總兵力 ${redTotal}｜步${b.red.infantry}/騎${b.red.cavalry}/弓${b.red.archer})`;
+    document.getElementById('hud-terrain-info').innerText = `${TERRAIN_LABEL[b.terrain]}　地形加成生效中`;
+    document.getElementById('battle-log-text').innerText = logMsg;
+
+    renderBattlefieldUnits(b);
+
+    // 依兵力池是否耗盡切換戰術按鈕可用狀態
+    document.getElementById('tactic-btn-attack').disabled = b.red.cavalry <= 0;
+    document.getElementById('tactic-btn-shoot').disabled = b.red.archer <= 0;
+    document.getElementById('tactic-btn-encircle').disabled = b.red.infantry <= 0;
+  }
+
+  // 🗺️ 上視圖戰場渲染：仿參考圖１，將雙方兵力具象化為散佈於曠野的士兵圖示（藍軍陣型於上方、紅軍陣型於下方朝中央推進）
+  const BF_ROW_COUNTS = [1, 3, 4, 5]; // 陣型：頂點主帥 + 依序展開的隊列
+  function buildFormationSlots(sideIsRed) {
+    let slots = [];
+    BF_ROW_COUNTS.forEach((count, rowIdx) => {
+      let topPct = sideIsRed ? (58 + rowIdx * 12) : (38 - rowIdx * 12);
+      for (let i = 0; i < count; i++) {
+        let spread = 16 + rowIdx * 11; // 越外圍的隊列橫向展開越寬
+        let leftPct = count === 1 ? 50 : 50 - spread / 2 + (spread / (count - 1)) * i;
+        slots.push({ top: topPct, left: leftPct });
+      }
+    });
+    return slots;
+  }
+  const BF_RED_SLOTS = buildFormationSlots(true);
+  const BF_BLUE_SLOTS = buildFormationSlots(false);
+
+  function renderBattlefieldUnits(b) {
+    // 紅軍：依步/騎/弓兵力池比例分配可視化圖示（每個圖示約代表一個小隊，非精確兵力）
+    let redPoolTypes = [];
+    ['cavalry', 'infantry', 'archer'].forEach(k => {
+      let n = Math.min(4, Math.round(b.red[k] / 1200));
+      for (let i = 0; i < n; i++) redPoolTypes.push(k);
+    });
+    if (redPoolTypes.length === 0 && redTotalSoldier(b.red) > 0) redPoolTypes.push('infantry');
+    redPoolTypes = redPoolTypes.slice(0, BF_RED_SLOTS.length - 1); // 保留一個位置給主帥
+
+    let redHtml = `<div class="bf-unit bf-general bf-team-red" style="top:${BF_RED_SLOTS[0].top}%; left:${BF_RED_SLOTS[0].left}%;">🚩<span class="bf-tag">${b.red.name}</span></div>`;
+    redPoolTypes.forEach((type, idx) => {
+      let slot = BF_RED_SLOTS[idx + 1];
+      let icon = type === 'cavalry' ? '🐎' : type === 'archer' ? '🏹' : '🗡️';
+      redHtml += `<div class="bf-unit bf-team-red" style="top:${slot.top}%; left:${slot.left}%; animation-delay:${idx * 0.15}s;">${icon}</div>`;
+    });
+    document.getElementById('bf-red-units').innerHTML = redHtml;
+
+    // 藍軍：依剩餘兵力比例決定顯示的守軍圖示數量，皆採用該城主防兵種圖示
+    let blueIcon = b.blue.garrison === 'cavalry' ? '🐎' : b.blue.garrison === 'archer' ? '🏹' : '🗡️';
+    let blueCount = Math.min(BF_BLUE_SLOTS.length - 1, Math.max(0, Math.round(b.blue.soldier / 1200)));
+    let blueHtml = `<div class="bf-unit bf-general bf-team-blue" style="top:${BF_BLUE_SLOTS[0].top}%; left:${BF_BLUE_SLOTS[0].left}%;">🏯<span class="bf-tag">${b.blue.name}</span></div>`;
+    for (let i = 0; i < blueCount; i++) {
+      let slot = BF_BLUE_SLOTS[i + 1];
+      blueHtml += `<div class="bf-unit bf-team-blue" style="top:${slot.top}%; left:${slot.left}%; animation-delay:${i * 0.15}s;">${blueIcon}</div>`;
+    }
+    document.getElementById('bf-blue-units').innerHTML = blueHtml;
+  }
+
+  // 依兵種相剋表計算傷害倍率：克制對方主防兵種則 +30%，被對方兵種克制則 -20%
+  function getCounterMultiplier(attackType, defenseType) {
+    if (COUNTER_MAP[attackType] === defenseType) return 1.3;
+    if (COUNTER_MAP[defenseType] === attackType) return 0.8;
+    return 1.0;
+  }
+
+  // 🏁 共用勝負判定：攻城成功／紅軍潰退／戰鬥持續，供一般戰術與武將單挑共用
+  function checkBattleOutcome(log) {
+    let b = activeBattle;
+    let redTotal = redTotalSoldier(b.red);
+
+    if (b.blue.soldier <= 0) {
+      gameState.cities[b.cityId].owner = 'player';
+      gameState.cities[b.cityId].leader = '劉';
+      gameState.cities[b.cityId].governor = null;
+      gameState.cities[b.cityId].loyalty = 40; // 新佔領城池民心較低，需賑濟安撫
+      renderMapMarkers();
+      updateUI();
+
+      let victoryMsg = "🎉 大獲全勝！敵城已順利攻克，掛上劉字旗幟！" + (b.pendingLogExtra || "");
+      updateBattleOverlayUI(victoryMsg);
+
+      setTimeout(() => {
+        document.getElementById('map-battle-overlay').style.display = 'none';
+        map.flyTo([30.5000, 105.0000], 6, { duration: 1.5 });
+      }, 1800);
+
+    } else if (redTotal <= 0) {
+      updateBattleOverlayUI("💔 攻城失敗，紅軍潰退！" + (b.pendingLogExtra || ""));
+      setTimeout(() => {
+        document.getElementById('map-battle-overlay').style.display = 'none';
+        map.flyTo([30.5000, 105.0000], 6, { duration: 1.5 });
+      }, 1800);
+    } else {
+      updateBattleOverlayUI(log);
+    }
+  }
+
+  function execTactic(type) {
+    let b = activeBattle;
+    let log = "";
+    // 城防（含地形加成）數值削減來犯傷害，每點約減傷 0.7%，上限 65%
+    let effectiveDef = b.blue.def + TERRAIN_DEF_BONUS[b.terrain];
+    let defReduction = 1 - Math.min(0.65, effectiveDef * 0.007);
+    let terrainMod = TERRAIN_MODIFIER[b.terrain];
+
+    if (type === 'attack') {
+      if (b.red.cavalry <= 0) { showModal("提示", "騎兵已耗盡，無法發動衝鋒！"); return; }
+      let mult = getCounterMultiplier('cavalry', b.blue.garrison) * terrainMod.cavalry;
+      let dmgToBlue = Math.floor((b.red.wl * 11 + Math.random() * 300) * mult * defReduction);
+      let dmgToRed = Math.floor(b.blue.wl * 5 + Math.random() * 150);
+      b.blue.soldier = Math.max(0, b.blue.soldier - dmgToBlue);
+      b.red.cavalry = Math.max(0, b.red.cavalry - dmgToRed);
+      log = `⚔️ 🔴 騎兵向上衝鋒！殺傷 🔵 藍軍 ${dmgToBlue} 人，己方騎兵損失 ${dmgToRed}！${terrainMod.cavalry < 1 ? '（地形不利騎兵）' : terrainMod.cavalry > 1 ? '（平原利於突擊）' : ''}${mult > 1.05 ? '（兵種相剋加成！）' : ''}`;
+
+    } else if (type === 'shoot') {
+      if (b.red.archer <= 0) { showModal("提示", "弓兵已耗盡，無法發動齊射！"); return; }
+      let mult = getCounterMultiplier('archer', b.blue.garrison) * terrainMod.archer;
+      let dmgToBlue = Math.floor((b.red.f * 8 + Math.random() * 200) * mult * defReduction);
+      b.blue.soldier = Math.max(0, b.blue.soldier - dmgToBlue);
+      log = `🏹 🔴 弓兵萬箭齊發，射殺 🔵 藍軍 ${dmgToBlue} 人！${terrainMod.archer > 1 ? '（水網地形利於弓弩）' : ''}${mult > terrainMod.archer ? '（兵種相剋加成！）' : ''}`;
+
+    } else if (type === 'encircle') {
+      if (b.red.infantry <= 0) { showModal("提示", "步兵已耗盡，無法發動包圍！"); return; }
+      let mult = getCounterMultiplier('infantry', b.blue.garrison) * terrainMod.infantry;
+      let dmgToBlue = Math.floor((b.red.wl + b.red.f) * 6 * mult * defReduction);
+      b.blue.soldier = Math.max(0, b.blue.soldier - dmgToBlue);
+      log = `🛡️ 🔴 步兵發動包圍網！壓縮 🔵 藍軍城防空間，消滅 ${dmgToBlue} 人！${mult > 1.05 ? '（兵種相剋加成！）' : ''}`;
+    }
+
+    checkBattleOutcome(log);
+  }
+
+  // 🗡️ 武將單挑畫面（仿參考圖２）：兩馬相對陣前，交鋒後有機會招降敗方武將加入陣營
+  function openDuelScreen() {
+    let b = activeBattle;
+    document.getElementById('duel-red-name').innerText = b.red.name;
+    document.getElementById('duel-red-f').innerText = b.red.f;
+    document.getElementById('duel-red-hp').innerText = 100;
+    document.getElementById('duel-blue-name').innerText = b.blue.name;
+    document.getElementById('duel-blue-f').innerText = b.blue.f;
+    document.getElementById('duel-blue-hp').innerText = 100;
+    document.getElementById('duel-vs-text').innerText = `${b.red.name}  VS  ${b.blue.name}`;
+    document.getElementById('duel-message').innerText = "兩軍主將對峙陣前……";
+
+    let btn = document.getElementById('duel-continue-btn');
+    btn.innerText = '⚔️ 開始交鋒';
+    btn.onclick = resolveDuelFight;
+
+    window._duelResult = null;
+    document.getElementById('duel-overlay').style.display = 'flex';
+  }
+
+  function resolveDuelFight() {
+    let b = activeBattle;
+    let redWins = Math.random() * b.red.f > Math.random() * b.blue.f;
+    let msg = "";
+
+    if (redWins) {
+      document.getElementById('duel-blue-hp').innerText = 0;
+      // 招降判定：武力落差越大，敗方越可能陣前歸順（仿參考圖２「歸順」情境）
+      let recruitChance = 0.3 + Math.max(0, (b.red.f - b.blue.f)) / 200;
+      let recruited = Math.random() < Math.min(0.75, recruitChance);
+
+      if (recruited) {
+        msg = `${b.red.name} 力戰得勝！\n『${b.blue.name} 歸順 劉備 軍了』`;
+        recruitOfficer(b.blue.id, b.cityName);
+      } else {
+        msg = `${b.red.name} 力戰得勝！${b.blue.name} 敗走，城防瓦解！`;
+      }
+      b.blue.soldier = 0;
+      b.pendingLogExtra = recruited ? `（🎊 ${b.blue.name} 已歸順並加入陣營！）` : "";
+      window._duelResult = { done: true };
+
+    } else {
+      document.getElementById('duel-red-hp').innerText = 0;
+      let loss = 700, remain = loss;
+      ['infantry', 'cavalry', 'archer'].forEach(k => {
+        let cut = Math.min(b.red[k], remain);
+        b.red[k] -= cut; remain -= cut;
+      });
+      msg = `${b.blue.name} 技高一籌！${b.red.name} 負傷退陣，損失 ${loss - remain} 人！`;
+      window._duelResult = { done: true };
+    }
+
+    document.getElementById('duel-message').innerText = msg;
+    let btn = document.getElementById('duel-continue-btn');
+    btn.innerText = '返回戰場';
+    btn.onclick = closeDuelScreen;
+  }
+
+  function closeDuelScreen() {
+    document.getElementById('duel-overlay').style.display = 'none';
+    if (window._duelResult && window._duelResult.done) {
+      checkBattleOutcome(activeBattle.blue.soldier <= 0 ? "" : "單挑落敗，重整旗鼓再戰！");
+    }
+  }
+
+  // 🎊 招降系統：單挑陣前歸順的敵將直接加入玩家陣營（仿參考圖２「歸順」機制）
+  function recruitOfficer(officerId, joinLocation) {
+    let officer = OFFICERS_DATA.find(o => o.id === officerId);
+    if (!officer) return;
+    officer.owner = 'player';
+    officer.location = joinLocation;
+    gameState.officerStamina[officer.id] = 60;
+  }
+
+  function openMyOfficersModal() {
+    let myOfficers = OFFICERS_DATA.filter(o => o.owner === 'player');
+    let content = `
+      <div style="margin-bottom: 10px; font-weight: bold; color: #ffd700;">
+        👑 當前麾下效忠真實武將總數：${myOfficers.length} 位
+      </div>
+      <div style="max-height: 380px; overflow-y: auto;">
+        <table class="db-table">
+          <thead>
+            <tr><th>ID</th><th>姓名</th><th>駐紮地</th><th>陸戰</th><th>水戰</th><th>武力</th><th>智力</th><th>政治</th><th>體力</th></tr>
+          </thead>
+          <tbody>
+            ${myOfficers.map(o => `
+              <tr>
+                <td>${o.id}</td>
+                <td><b style="color: #ffd700;">${o.name}</b></td>
+                <td>${o.location || '成都'}</td>
+                <td>${o.wl}</td>
+                <td>${o.ww}</td>
+                <td>${o.f}</td>
+                <td>${o.i}</td>
+                <td>${o.p}</td>
+                <td style="color:${gameState.officerStamina[o.id] < 30 ? '#ff5252' : '#7fdc7f'};">${gameState.officerStamina[o.id]}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+    showModal("👑 在朝文武名冊", content);
+  }
+
+  function openDatabaseModal() {
+    let content = `
+      <div style="max-height: 380px; overflow-y: auto;">
+        <table class="db-table">
+          <thead>
+            <tr><th>ID</th><th>姓名</th><th>歸屬陣營</th><th>陸戰</th><th>水戰</th><th>武力</th><th>智力</th><th>政治</th></tr>
+          </thead>
+          <tbody>
+            ${OFFICERS_DATA.map(o => `
+              <tr>
+                <td>${o.id}</td>
+                <td><b>${o.name}</b></td>
+                <td>${o.owner === 'player' ? '<span style="color:#ffd700;font-weight:bold;">蜀漢</span>' : (o.owner === 'enemy' ? '<span style="color:#ff5252;">他國</span>' : '在野')}</td>
+                <td>${o.wl}</td>
+                <td>${o.ww}</td>
+                <td>${o.f}</td>
+                <td>${o.i}</td>
+                <td>${o.p}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+    showModal("《三國志》歷史名將實名冊", content);
+  }
+
+  function nextTurn() {
+    // 👤 太守自動內政：依政治力自動小幅提升開發度（仿三國群英傳8「輔臣系統」自動化行政）
+    let governorLog = [];
+    Object.values(gameState.cities).forEach(c => {
+      if (c.owner === 'player' && c.governor) {
+        let gov = OFFICERS_DATA.find(o => o.id === c.governor);
+        if (gov) {
+          let boost = Math.floor(gov.p / 20) + 1;
+          c.dev += boost;
+          governorLog.push(`${c.name}（太守 ${gov.name}）開發 +${boost}`);
+        }
+      }
+    });
+
+    // 💪 武將返城休息，體力回復（仿光榮系列武將戰後需休息回復體力技力）
+    OFFICERS_DATA.filter(o => o.owner === 'player').forEach(o => {
+      gameState.officerStamina[o.id] = Math.min(100, gameState.officerStamina[o.id] + 40);
+    });
+
+    gameState.month++;
+    if (gameState.month > 12) {
+      gameState.month = 1;
+      gameState.year++;
+    }
+    updateUI();
+
+    if (governorLog.length) {
+      showModal("👤 太守內政回報", governorLog.join('<br>'));
+    }
+  }
+
+  // 💾 存檔／讀檔系統：以 JSON 檔案匯出／匯入完整進度（不使用瀏覽器儲存API，改用檔案下載／上傳確保可攜性）
+  function openSaveLoadModal() {
+    let content = `
+      <div style="font-size:0.85rem; color:#ccc; margin-bottom:12px;">
+        目前進度：<b>${gameState.year} 年 ${gameState.month} 月</b>｜領地 ${Object.values(gameState.cities).filter(c=>c.owner==='player').length} 城｜武將 ${OFFICERS_DATA.filter(o=>o.owner==='player').length} 位
+      </div>
+      <button onclick="exportSave()" style="width:100%; padding:10px; margin-bottom:10px; background:#2c1d11;">💾 匯出存檔（下載 .json 檔）</button>
+      <div style="font-size:0.8rem; color:#888; margin-bottom:14px;">存檔會下載為一個 JSON 檔案，請妥善保存於您的裝置中。</div>
+      <label style="display:block; width:100%; padding:10px; text-align:center; background:#1a2c1d; border:1px solid #4a7c4e; border-radius:6px; cursor:pointer;">
+        📂 匯入存檔（選擇 .json 檔）
+        <input type="file" accept="application/json" style="display:none;" onchange="handleImportFile(event)">
+      </label>
+      <div style="font-size:0.8rem; color:#888; margin-top:6px;">匯入後將完全覆蓋目前進度，請先確認再操作。</div>
+    `;
+    showModal("💾 存檔／讀檔", content);
+  }
+
+  function exportSave() {
+    let saveData = {
+      savedAt: new Date().toISOString(),
+      year: gameState.year,
+      month: gameState.month,
+      gold: gameState.gold,
+      food: gameState.food,
+      cities: gameState.cities,
+      officerStamina: gameState.officerStamina,
+      officers: OFFICERS_DATA.map(o => ({ id: o.id, owner: o.owner, location: o.location }))
+    };
+    let blob = new Blob([JSON.stringify(saveData, null, 2)], { type: 'application/json' });
+    let url = URL.createObjectURL(blob);
+    let a = document.createElement('a');
+    a.href = url;
+    a.download = `三國列傳存檔_${gameState.year}年${gameState.month}月.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleImportFile(event) {
+    let file = event.target.files[0];
+    if (!file) return;
+
+    let reader = new FileReader();
+    reader.onload = function(e) {
+      try {
+        let data = JSON.parse(e.target.result);
+        if (!data.cities || !data.officers) throw new Error('格式不正確');
+
+        gameState.year = data.year;
+        gameState.month = data.month;
+        gameState.gold = data.gold;
+        gameState.food = data.food;
+        gameState.cities = data.cities;
+        gameState.officerStamina = data.officerStamina || {};
+
+        data.officers.forEach(saved => {
+          let officer = OFFICERS_DATA.find(o => o.id === saved.id);
+          if (officer) {
+            officer.owner = saved.owner;
+            officer.location = saved.location;
+          }
+        });
+
+        closeModal();
+        renderMapMarkers();
+        updateUI();
+        showModal("讀檔成功", `已成功載入 <b>${data.year} 年 ${data.month} 月</b> 的存檔進度！`);
+      } catch (err) {
+        showModal("讀檔失敗", "此檔案格式不正確，無法載入，請確認選擇的是本遊戲匯出的存檔 JSON 檔。");
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function showModal(title, htmlContent) {
+    document.getElementById('modal-title').innerText = title;
+    document.getElementById('modal-body').innerHTML = htmlContent;
+    document.getElementById('game-modal').style.display = 'flex';
+  }
+
+  function closeModal() {
+    document.getElementById('game-modal').style.display = 'none';
+  }
+
+  window.onload = () => {
+    initMap();
+    updateUI();
+  };
+</script>
+</body>
+</html>
